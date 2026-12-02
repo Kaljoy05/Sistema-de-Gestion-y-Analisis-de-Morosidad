@@ -3,7 +3,6 @@
 **Herramienta modular de inteligencia financiera y control de riesgo crediticio en Python**, diseñada para que microcomercios venezolanos (bodegas, víveres, carnicerías, ferreterías y fruterías) sustituyan el cuaderno tradicional de cuentas fiadas por un sistema con **control cambiario BCV**, **alertas preventivas**, **recordatorios por WhatsApp** y **analítica financiera visual**.
 
 > **Samsung Innovation Campus (SIC) 2026 — Aula VE-B · Módulo Python C&P**  
-> Arquitectura en cascada de **6 bloques independientes** · **47 pruebas unitarias** en verde.
 
 ---
 
