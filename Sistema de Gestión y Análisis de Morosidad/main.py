@@ -24,14 +24,17 @@ from src.config.parametros import ConfiguracionGlobal
 from src.models.cartera import Cartera
 from src.models.excepciones import ErrorEnLeerJSON
 from src.ui.consola import ejecutar_consola
-from src.write_load import escribir_datos, leer_datos
+from src.write_load import RUTA_JSON, escribir_datos, leer_datos
 
 
 def cargar_cartera_inicial(sincronizar_bcv: bool = True) -> Cartera:
-    """Carga la cartera persistida en `data/base_dato.json` o crea una por defecto."""
+    """Carga la cartera persistida en `data/base_dato.json` o crea una por defecto solo en primer arranque."""
     try:
         return leer_datos(sincronizar_bcv=sincronizar_bcv)
     except ErrorEnLeerJSON:
+        # Si el JSON existe en disco y falló incluso el respaldo .bak, no se reemplaza por una cartera vacía.
+        if os.path.exists(RUTA_JSON):
+            raise
         print("[AVISO] No se pudo obtener tasa BCV inicial. Se usara tasa base 100.00 Bs/USD.")
         return Cartera(ConfiguracionGlobal(tasa_bcv=100.0))
 
@@ -58,7 +61,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    cartera = cargar_cartera_inicial(sincronizar_bcv=not args.offline)
+    try:
+        cartera = cargar_cartera_inicial(sincronizar_bcv=not args.offline)
+    except ErrorEnLeerJSON as exc:
+        # Detiene el arranque para impedir que una sesión vacía sobrescriba datos dañados.
+        print("[ERROR CRITICO] No se pudo cargar data/base_dato.json ni recuperar un respaldo .bak valido.")
+        print(f"Detalle: {exc}")
+        print("Ejecucion detenida para evitar sobrescribir los datos existentes.")
+        return 1
 
     if args.reportes:
         matplotlib.use("Agg")

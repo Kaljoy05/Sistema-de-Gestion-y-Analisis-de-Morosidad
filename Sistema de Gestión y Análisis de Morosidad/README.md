@@ -1,35 +1,34 @@
 # Sistema de Gestión y Análisis de Morosidad · Inteligencia Financiera y Control de Riesgo para Microcomercios
 
-
 `Sistema de Gestión y Análisis de Morosidad` es una herramienta modular en Python diseñada para que microcomercios venezolanos (bodegas, víveres, carnicerías, ferreterías) sustituyan el cuaderno de cuentas fiadas por un sistema con control cambiario BCV, prevención de morosidad y analítica financiera.
 
 ---
 
 ## Arquitectura en Cascada (6 Bloques Independientes)
 
-| Bloque | Responsabilidad | Rol | Estado |
+| Bloque | Responsabilidad | Responsable | Estado |
 | :--- | :--- | :--- | :--- |
-| **1** | **Configuración y Parámetros Globales** (`ConfiguracionGlobal`) | Rol 1 | Implementado y probado |
-| **2** | **Modelo de Entidades y Validación** (`Movimiento`, `Cliente`, `Cartera`, validadores y excepciones) | Rol 1 | Implementado y probado |
-| **3** | **Persistencia de Datos y Tasa BCV** (`write_load.py`, `bcv.py`, `data/`) | Rol 2 | Implementado y probado |
-| **4** | **Operaciones de Cartera** (`src/services/operaciones_negocio.py`) | Rol 3 | Implementado y probado |
-| **5** | **Motor de Riesgo y Alertas** (`src/services/motor_riesgo.py`) | Rol 3 | Implementado y probado |
-| **6** | **Analítica, Gráficos e Interfaz de Consola** (`src/analytics/`, `src/ui/consola.py`, `main.py`) | Roles 4 y 5 | Implementado y probado |
+| **1** | **Configuración y Parámetros Globales** (`ConfiguracionGlobal`) | Gregory Hernández (`@Kaljoy05`) | Implementado y probado |
+| **2** | **Modelo de Entidades y Validación** (`Movimiento`, `Cliente`, `Cartera`, validadores y excepciones) | Gregory Hernández (`@Kaljoy05`) | Implementado y probado |
+| **3** | **Persistencia Atómica JSON y Tasa BCV** (`write_load.py`, `bcv.py`, `data/`) | Ana Ruiz (`@Amdvrr07`) | Implementado y probado |
+| **4** | **Operaciones de Cartera** (`src/services/operaciones_negocio.py`) | Samuel Romero (`@Samuel`) | Implementado y probado |
+| **5** | **Motor de Riesgo y Alertas** (`src/services/motor_riesgo.py`) | Rubi Cauro (`@rubiecg`) | Implementado y probado |
+| **6** | **Analítica, Gráficos e Interfaz de Consola** (`src/analytics/`, `src/ui/consola.py`, `main.py`) | Jesús David Guerrero (`@Jesusdgr`) | Implementado y probado |
 
 ---
 
-## Estructura del Repositorio
+## Estructura del Proyecto
 
 ```text
 Sistema de Gestión y Análisis de Morosidad/
 ├── data/
-│   ├── base_dato.json                # Dataset sintético (31 clientes, 68 movimientos)
-│   └── tasa_bcv.json                 # Caché offline de la última tasa BCV
-├── reports/                          # Gráficos PNG (150 DPI) y CSV analítico exportados
+│   ├── base_dato.json                # Dataset sintético (31 clientes, 51 movimientos)
+│   └── tasa_bcv.json                 # Caché local offline (ignorado en Git)
+├── reports/                          # 5 PNG (150 DPI), CSV y Excel multi-hoja (ignorado en Git)
 ├── src/
 │   ├── __init__.py
-│   ├── bcv.py                        # Bloque 3: Consulta BCV en cascada (DolarApi -> pyBCV -> caché)
-│   ├── write_load.py                 # Bloque 3: Persistencia JSON de Cartera y ConfiguracionGlobal
+│   ├── bcv.py                        # Bloque 3: Cascada DolarApi (timeout=5/TLS) -> pyBCV (5 s) -> caché
+│   ├── write_load.py                 # Bloque 3: Guardado atómico (.tmp + fsync), respaldo .bak y recuperación
 │   ├── config/
 │   │   ├── __init__.py
 │   │   └── parametros.py             # Bloque 1: ConfiguracionGlobal
@@ -47,11 +46,11 @@ Sistema de Gestión y Análisis de Morosidad/
 │   ├── analytics/                    # Bloque 6A: Ciencia de Datos y Visualización
 │   │   ├── __init__.py
 │   │   ├── transformacion.py         # DataFrames enriquecidos desde MotorRiesgo (Pandas)
-│   │   ├── indicadores.py            # KPIs, percentiles NumPy, protección BCV y Excel
-│   │   └── graficos.py               # 5 gráficos Matplotlib/Seaborn + exportador
+│   │   ├── indicadores.py            # KPIs, percentiles NumPy, protección BCV y Excel 3 hojas
+│   │   └── graficos.py               # 5 gráficos Matplotlib/Seaborn + generar_paquete_reportes()
 │   └── ui/                           # Bloque 6B: Interfaz de Consola
 │       ├── __init__.py
-│       └── consola.py                # Menú interactivo CLI integrado con MotorRiesgo
+│       └── consola.py                # Menú CLI (11 opciones, alarma [s/N], os.startfile)
 ├── tests/
 │   ├── test_bloques_1_2.py
 │   ├── test_bloque_3.py
@@ -59,8 +58,8 @@ Sistema de Gestión y Análisis de Morosidad/
 │   ├── test_bloque_5.py
 │   ├── test_bloque_6_analitica.py
 │   └── test_bloque_6_consola.py
-├── main.py                           # Punto de entrada principal (consola / --offline / --reportes)
-├── requirements.txt                  # Dependencias del proyecto
+├── main.py                           # Punto de entrada (--offline / --reportes / --frecuencia)
+├── requirements.txt                  # Dependencias limpias del proyecto
 └── README.md
 ```
 
@@ -83,63 +82,59 @@ Sistema de Gestión y Análisis de Morosidad/
 
 ---
 
-## Contrato de Integración para los Roles 2, 3, 4 y 5
+## Contratos Técnicos y Garantías por Bloque
 
-- ## Reglas y Garantías de Persistencia, Tasa BCV y Exportación (Bloque 3)
+### Bloque 3 — Persistencia Atómica y Tasa BCV (`src/write_load.py`, `src/bcv.py`)
 
 1. **Integridad de persistencia JSON (`src/write_load.py`):**
-  - Resuelve la ruta del archivo en `data/base_dato.json` de forma independiente al directorio de trabajo y asegura que la carpeta destino exista antes de operar.
-  - Reconstruye el estado completo mediante `Cartera.from_dict(datos, configuracion=config)` tras inicializar `ConfiguracionGlobal`, lanzando `ErrorEnLeerJSON` si no es posible obtener una configuración válida.
-  - Guarda la información serializando con `cartera.to_dict()`, validando que el diccionario resultante no esté vacío y capturando errores de E/S, tipo o atributos sin corromper el flujo.
+   - Resuelve la ruta en `data/base_dato.json` de forma independiente al directorio de trabajo y asegura la existencia de la carpeta destino.
+   - **Escritura atómica y respaldo `.bak`:** `escribir_datos()` valida el archivo actual antes de respaldar (`crear_respaldo_bak()`), serializa a `base_dato.json.tmp` con `flush()` + `os.fsync()` y sustituye mediante `os.replace()`.
+   - **Recuperación automática y protección ante corrupción:** ante un JSON faltante o dañado, `leer_datos()` ejecuta `restaurar_desde_bak()` (validando estructura mínima con clave `"clientes"`). Si tampoco existe un `.bak` íntegro, lanza `ErrorEnLeerJSON` y `main.py` detiene el arranque con código de salida `1` para no sobrescribir datos dañados con una cartera vacía.
+   - Preserva `nombre_comercio`, `limite_credito_usd` y `umbral_dias_sin_abono` almacenados y, si `sincronizar_bcv=True`, actualiza la tasa y su fecha de vigencia `(tasa, fecha)` desde el BCV.
+2. **Resiliencia de consulta BCV (`src/bcv.py`):**
+   - Cascada ordenada: `consultar_DolarApi()` (`timeout=5`, `verify=True`, `raise_for_status()`) → `consultar_pyBCV()` (importación diferida + `threading.Thread`/`queue.Queue` con `TIMEOUT_PYBCV = 5` s) → `consultar_cache_local()` (`data/tasa_bcv.json`).
+   - Valida tasas estrictamente positivas y fechas válidas; si fallan las 3 fuentes retorna explícitamente `(None, None, "sin datos")`.
 
-2. **Resiliencia y sincronización de tasa BCV (`src/bcv.py`):**
-  - Consulta la tasa oficial en cascada (`DolarApi` con `timeout=5` -> `pyBCV` -> caché local en `data/tasa_bcv.json`), exigiendo valores numéricos estrictamente positivos y retornando `(tasa, fecha, origen)`.
-  - Persiste la última tasa y fecha válidas en `data/tasa_bcv.json` para operación sin conexión.
-  - Sincroniza `ConfiguracionGlobal` invocando `config.actualizar_tasa_bcv(tasa, fecha=fecha)` y controlando `TasaBCVInvalidaError` cuando la tasa no cumple las reglas.
+### Bloques 4 y 5 — Operaciones de Cartera y Motor de Riesgo
 
-3. **Vistas tabulares, exportación CSV y pruebas unitarias:**
-  - Construye `pandas.DataFrame` a partir de `Cartera`, `Cliente.to_dict()` y `Movimiento.to_dict()`, preservando listas de movimientos vacías y valores nulos esperados del dominio (como `fecha_inicio_deuda` vacía/nula en clientes `Solvente`), con soporte para exportación a CSV.
+- **Operaciones de cartera (`OperacionesNegocio` / `Cartera`):**
+  - `registrar_cliente(cedula, nombre, telefono)` y `actualizar_datos_cliente(cedula, nombre=None, telefono=None)` (disponible en la opción `11` de consola).
+  - `registrar_cargo(..., permitir_exceder_limite=False)`: mantiene bloqueo estricto (`LimiteCreditoExcedidoError`) por defecto y habilita autorización explícita bajo alarma `[s/N]` en `consola.py`, devolviendo `"limite_excedido"`.
+  - `registrar_abono(...)`, `liquidar_deuda_total(...)`, `archivar_cliente(...)` y `reactivar_cliente(...)`.
+- **Motor de riesgo (`MotorRiesgo`):**
+  - Clasificación por semáforo (`Rojo`, `Amarillo`, `Verde`, `Sin Deuda`) e `indice_riesgo` (0–100) ponderado (60 % días sin abono, 40 % uso del límite).
+  - Ranking por 4 criterios (`riesgo`, `monto`, `antiguedad`, `dias_sin_abono`), filtrado con `filter()`, búsqueda parcial (cédula/nombre/teléfono) y generación de recordatorios con enlace `https://wa.me/58...`.
+- **Excepciones del dominio:** todas heredan de `FiaoSmartError` (`src/models/excepciones.py`).
 
-### Para el Rol 3 (Bloques 4 y 5 · Operaciones de Cartera y Motor de Riesgo)
-- **Acceso $O(1)$ y operaciones básicas en `Cartera`:**
-  - `cartera.registrar_cliente(cedula, nombre, telefono)` -> `Cliente` (lanza `CedulaDuplicadaError`, `FormatoInvalidoError`).
-  - `cartera.obtener_cliente(cedula)` -> `Cliente` (lanza `ClienteNoEncontradoError`).
-  - `cartera.registrar_cargo(cedula, monto_bs, descripcion="", tasa_bcv=None, fecha=None)` -> `Movimiento` (valida `config.limite_credito_usd` y lanza `LimiteCreditoExcedidoError`).
-  - `cartera.registrar_abono(cedula, monto_bs, descripcion="", tasa_bcv=None, fecha=None)` -> `Movimiento` (lanza `OperacionNoPermitidaError` si supera el saldo o el cliente está solvente/archivado).
-  - `cartera.archivar_cliente(cedula)` / `cartera.reactivar_cliente(cedula)`.
-- **Datos disponibles para el Motor de Riesgo (Bloque 5):**
-  - `cliente.dias_sin_abono(fecha_referencia=...)` vs `config.umbral_dias_sin_abono`.
-  - `cliente.saldo_usd` vs `config.limite_credito_usd` (porcentaje de utilización de crédito).
-  - `cliente.marcar_en_alerta()` para transicionar a estado `En Alerta`.
-- **Excepciones a capturar en la lógica de aplicación:** todas heredan de `FiaoSmartError` (`src/models/excepciones.py`).
+### Bloque 6 — Analítica, Gráficos e Interfaz de Consola
 
-### Para los Roles 4 y 5 (Bloque 6 · Analítica, Gráficos e Interfaz)
-- **Resúmenes listos para KPIs y gráficos:**
-  - `cartera.resumen_por_estado()` -> `dict[estado, {"cantidad_clientes", "deuda_total_usd", "deuda_total_bs", "cedulas"}]`.
-  - `cartera.resumen_movimientos_por_tipo()` -> `dict[tipo, {"cantidad", "total_usd", "total_bs_historico"}]`.
-  - `cartera.deuda_total_usd()` y `cartera.deuda_total_bs()`.
-- **Construcción de DataFrames:** iterar directamente sobre `for cliente in cartera:` y `for mov in cliente.movimientos:` o usar `[m.to_dict() for m in cliente.movimientos]`.
+- **Analítica (`src/analytics/`):**
+  - `construir_dataframe_clientes()` y `construir_dataframe_movimientos()` integran directamente el semáforo e `indice_riesgo` de `MotorRiesgo` (excluyendo `Archivado` del conteo activo).
+  - `calcular_indicadores_cartera()` unifica `cartera_en_riesgo_usd` (`Rojo` + `Amarillo`), `cartera_critica_rojo_usd` (solo `Rojo`), percentiles NumPy y capital protegido por anclaje USD.
+  - `generar_paquete_reportes()` exporta en una sola pasada los **5 gráficos PNG** (`01_top_morosos.png` a `05_impacto_cambiario.png`), `resumen_clientes_analitico.csv` y el libro Excel multi-hoja `reporte_morosidad.xlsx` (`Clientes`, `Movimientos`, `KPIs`) con frecuencia mensual (`ME`) o semanal (`W`).
+- **Consola (`src/ui/consola.py`):**
+  - Panel de inicio con alertas activas (sincronización de `En Alerta` en memoria al arrancar; persistencia en disco solo al operar), menú de **11 opciones**, confirmación `[s/N]` al exceder límite y apertura automática de `reports/` con `os.startfile()`.
 
 ---
 
 ## Ejecución del Programa y Pruebas Unitarias
 
-Desde la raíz del proyecto (`Sistema de Gestión y Análisis de Morosidad/`):
+Desde la carpeta `Sistema de Gestión y Análisis de Morosidad/`:
 
 ```bash
 # 1. Instalar dependencias
 pip install -r requirements.txt
 
-# 2. Ejecutar la interfaz de consola (sincronizando tasa BCV)
+# 2. Ejecutar la interfaz de consola (sincronizando tasa BCV y respaldo .bak activo)
 python main.py
 
-# 3. Ejecutar en modo offline (usa la última tasa guardada en data/base_dato.json)
+# 3. Ejecutar en modo offline (usa la configuración guardada en data/base_dato.json)
 python main.py --offline
 
-# 4. Generar automáticamente los 5 gráficos PNG y el CSV analítico en reports/
-python main.py --offline --reportes
+# 4. Exportar automáticamente los 5 gráficos PNG, CSV y Excel (ME mensual / W semanal)
+python main.py --offline --reportes --frecuencia ME
 
-# 5. Ejecutar toda la suite de pruebas unitarias
+# 5. Ejecutar toda la suite de pruebas unitarias (47 tests de los Bloques 1 al 6)
 python -m unittest discover -s tests -v
 ```
 

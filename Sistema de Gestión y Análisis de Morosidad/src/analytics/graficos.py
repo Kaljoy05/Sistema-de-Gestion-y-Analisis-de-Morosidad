@@ -224,10 +224,10 @@ def graficar_matriz_riesgo(
 
     # Etiquetas de los 4 cuadrantes para lectura directa en presentaciones
     ax.text(
-        umbral_dias + (max_x - umbral_dias) * 0.03,
+        max_x * 0.98,
         max_y * 0.96,
         "ZONA CRÍTICA\n(Cobro prioritario)",
-        ha="left",
+        ha="right",
         va="top",
         fontsize=8.6,
         fontweight="bold",
@@ -258,7 +258,7 @@ def graficar_matriz_riesgo(
     )
     ax.text(
         -0.3,
-        limite_usd * 0.14,
+        max_y * 0.03,
         "CARTERA SANA",
         ha="left",
         va="bottom",
@@ -271,14 +271,14 @@ def graficar_matriz_riesgo(
     # Etiquetar los 6 clientes con mayor índice de riesgo evitando solapamientos en puntos cercanos
     etiquetar = deudores.nlargest(6, "indice_riesgo")
     posiciones_previas: list[tuple[float, float]] = []
-    offsets_disponibles = [(7, 6), (7, -13), (-82, 6), (-82, -13), (7, 16), (-82, 16)]
+    offsets_disponibles = [(7, 6), (7, -14), (7, 15), (7, -25), (-82, 6), (-82, -14)]
     for _, fila in etiquetar.iterrows():
         px = float(fila["dias_sin_abono"])
         py = float(fila["saldo_usd"])
         cercanos = sum(
             1
             for ox, oy in posiciones_previas
-            if abs(px - ox) <= max_x * 0.06 and abs(py - oy) <= max_y * 0.06
+            if abs(px - ox) <= max_x * 0.14 and abs(py - oy) <= max_y * 0.06
         )
         dx, dy = offsets_disponibles[cercanos % len(offsets_disponibles)]
         if px > max_x * 0.80 and dx > 0:

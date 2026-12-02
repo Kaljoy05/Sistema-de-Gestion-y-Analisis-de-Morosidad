@@ -1,12 +1,15 @@
+import io
 import json
 import os
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import MagicMock, patch
 
 import requests
 
+import main as app_main
 import src.bcv as bcv
 import src.write_load as write_load
 from src.config.parametros import ConfiguracionGlobal
@@ -106,6 +109,70 @@ class TestBloque3Persistencia(unittest.TestCase):
             recuperada.configuracion.fecha_actualizacion.strftime("%Y-%m-%d"),
             "2026-12-03",
         )
+
+    def test_leer_datos_recupera_automaticamente_desde_bak_si_json_corrupto(self):
+        cartera_v1 = Cartera(ConfiguracionGlobal(45.0, nombre_comercio="Tienda Respaldada"))
+        cartera_v1.registrar_cliente("V-12345678", "Ana Pérez", "0414-1234567")
+        self.assertTrue(write_load.escribir_datos(cartera_v1))
+
+        # Al guardar una segunda versión, cartera_v1 pasa a `.bak`
+        cartera_v2 = Cartera(ConfiguracionGlobal(50.0, nombre_comercio="Tienda Nueva"))
+        self.assertTrue(write_load.escribir_datos(cartera_v2))
+
+        # Corrompe el archivo principal
+        with open(write_load.RUTA_JSON, "w", encoding="utf-8") as f:
+            f.write("{json corrupto sin cierre")
+
+        recuperada = write_load.leer_datos(sincronizar_bcv=False)
+        self.assertEqual(recuperada.configuracion.nombre_comercio, "Tienda Respaldada")
+        self.assertEqual(len(recuperada), 1)
+        self.assertTrue(recuperada.existe_cliente("V-12345678"))
+
+        # Verifica que el archivo principal haya quedado reparado en disco
+        with open(write_load.RUTA_JSON, "r", encoding="utf-8") as f:
+            datos_reparados = json.load(f)
+        self.assertEqual(datos_reparados["configuracion"]["nombre_comercio"], "Tienda Respaldada")
+
+    def test_leer_datos_falla_si_json_y_bak_estan_corruptos(self):
+        with open(write_load.RUTA_JSON, "w", encoding="utf-8") as f:
+            f.write("{json principal corrupto")
+        with open(f"{write_load.RUTA_JSON}.bak", "w", encoding="utf-8") as f:
+            f.write("{json bak corrupto")
+
+        with self.assertRaises(ErrorEnLeerJSON):
+            write_load.leer_datos(sincronizar_bcv=False)
+
+    def test_main_detiene_ejecucion_si_base_dato_corrupto_sin_bak(self):
+        contenido_corrupto = "{archivo dañado manualmente"
+        with open(write_load.RUTA_JSON, "w", encoding="utf-8") as f:
+            f.write(contenido_corrupto)
+
+        salida = io.StringIO()
+        with (
+            patch.object(app_main, "RUTA_JSON", write_load.RUTA_JSON),
+            redirect_stdout(salida),
+        ):
+            codigo = app_main.main(["--offline"])
+
+        self.assertEqual(codigo, 1)
+        self.assertIn("ERROR CRITICO", salida.getvalue())
+        self.assertIn("Ejecucion detenida", salida.getvalue())
+        # Confirma que el archivo dañado no fue sobrescrito con una cartera vacía
+        with open(write_load.RUTA_JSON, "r", encoding="utf-8") as f:
+            self.assertEqual(f.read(), contenido_corrupto)
+
+        # Caso primer arranque (sin archivo y sin BCV disponible): sí usa tasa base 100.0
+        os.remove(write_load.RUTA_JSON)
+        salida_inicio = io.StringIO()
+        with (
+            patch.object(app_main, "RUTA_JSON", write_load.RUTA_JSON),
+            patch("src.bcv.obtener_tasa_bcv", return_value=(None, None, "sin datos")),
+            redirect_stdout(salida_inicio),
+        ):
+            cartera_base = app_main.cargar_cartera_inicial(sincronizar_bcv=False)
+
+        self.assertEqual(cartera_base.configuracion.tasa_bcv, 100.0)
+        self.assertEqual(len(cartera_base), 0)
 
 
 class TestBloque3BCV(unittest.TestCase):
