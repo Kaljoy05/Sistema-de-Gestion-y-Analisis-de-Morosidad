@@ -1,17 +1,17 @@
+import json
 import os
 import tempfile
+import time
 import unittest
 from unittest.mock import MagicMock, patch
-import time 
-import requests
-import json
 
+import requests
+
+import src.bcv as bcv
 import src.write_load as write_load
 from src.config.parametros import ConfiguracionGlobal
 from src.models.cartera import Cartera
 from src.write_load import ErrorEnLeerJSON
-import src.bcv as bcv
-from src.bcv import consultar_DolarApi, consultar_pyBCV, DATOS_CACHE
 
 
 class TestBloque3Persistencia(unittest.TestCase):
@@ -51,24 +51,26 @@ class TestBloque3Persistencia(unittest.TestCase):
         self.assertEqual(recuperada.configuracion.tasa_bcv, 55.5)
         self.assertEqual(len(recuperada), 1)
 
-
     def test_respaldo_bak_protege_version_valida_y_evita_corruptos(self):
         ruta_bak = f"{write_load.RUTA_JSON}.bak"
 
         cartera_v1 = Cartera(ConfiguracionGlobal(45.0, nombre_comercio="Tienda 1"))
         self.assertTrue(write_load.escribir_datos(cartera_v1))
-        contenido_v1 = open(write_load.RUTA_JSON, encoding="utf-8").read()
+        with open(write_load.RUTA_JSON, encoding="utf-8") as f:
+            contenido_v1 = f.read()
 
         cartera_v2 = Cartera(ConfiguracionGlobal(50.0, nombre_comercio="Tienda 2"))
         self.assertTrue(write_load.escribir_datos(cartera_v2))
         self.assertTrue(os.path.exists(ruta_bak))
-        self.assertEqual(open(ruta_bak, encoding="utf-8").read(), contenido_v1)
+        with open(ruta_bak, encoding="utf-8") as f:
+            self.assertEqual(f.read(), contenido_v1)
 
         with open(write_load.RUTA_JSON, "w", encoding="utf-8") as f:
             f.write("{json corrupto")
 
         self.assertFalse(write_load.crear_respaldo_bak())
-        self.assertEqual(open(ruta_bak, encoding="utf-8").read(), contenido_v1)
+        with open(ruta_bak, encoding="utf-8") as f:
+            self.assertEqual(f.read(), contenido_v1)
 
     def test_leer_datos_lanza_error_en_leer_json_si_esta_corrupto(self):
         with open(write_load.RUTA_JSON, "w", encoding="utf-8") as f:
@@ -83,7 +85,39 @@ class TestBloque3Persistencia(unittest.TestCase):
                 with self.assertRaises((ValueError, TypeError)):
                     write_load.iniciar_config(tasa=tasa_mala, fecha="2026-12-01")
 
+    def test_leer_datos_sincroniza_tasa_y_fecha_bcv(self):
+        with patch("src.bcv.obtener_tasa_bcv", return_value=(935.25, "2026-12-02", "DolarApi")):
+            cartera_nueva = write_load.leer_datos(sincronizar_bcv=True)
+        self.assertEqual(cartera_nueva.configuracion.tasa_bcv, 935.25)
+        self.assertEqual(
+            cartera_nueva.configuracion.fecha_actualizacion.strftime("%Y-%m-%d"),
+            "2026-12-02",
+        )
+
+        cartera_nueva.configuracion.nombre_comercio = "Bodega Prueba"
+        cartera_nueva.registrar_cliente("V-11222333", "Pedro Gomez", "0414-1112233")
+        self.assertTrue(write_load.escribir_datos(cartera_nueva))
+
+        with patch("src.bcv.obtener_tasa_bcv", return_value=(940.50, "2026-12-03", "DolarApi")):
+            recuperada = write_load.leer_datos(sincronizar_bcv=True)
+        self.assertEqual(recuperada.configuracion.nombre_comercio, "Bodega Prueba")
+        self.assertEqual(recuperada.configuracion.tasa_bcv, 940.50)
+        self.assertEqual(
+            recuperada.configuracion.fecha_actualizacion.strftime("%Y-%m-%d"),
+            "2026-12-03",
+        )
+
+
 class TestBloque3BCV(unittest.TestCase):
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.cache_original = bcv.DATOS_CACHE
+        bcv.DATOS_CACHE = os.path.join(self.temp_dir.name, "tasa_bcv.json")
+
+    def tearDown(self):
+        bcv.DATOS_CACHE = self.cache_original
+        self.temp_dir.cleanup()
 
     def test_consultar_dolarapi_exitoso_y_guarda_cache(self):
         respuesta_mock = MagicMock()
@@ -122,7 +156,7 @@ class TestBloque3BCV(unittest.TestCase):
 
         currency_mock.get_rate.side_effect = fake_get_rate
 
-        with patch("src.bcv.Currency", return_value=currency_mock):
+        with patch("pyBCV.Currency", return_value=currency_mock):
             resultado = bcv.consultar_pyBCV()
 
         self.assertEqual(resultado, (47.13, "2026-12-01", "pyBCV"))
@@ -148,6 +182,13 @@ class TestBloque3BCV(unittest.TestCase):
         self.assertIsNone(resultado)
         self.assertLess(duracion, 0.4)
 
+    def test_obtener_tasa_bcv_retorna_tupla_sin_datos_si_fallan_todas(self):
+        with (
+            patch("src.bcv.consultar_DolarApi", return_value=None),
+            patch("src.bcv.consultar_pyBCV", return_value=None),
+            patch("src.bcv.consultar_cache_local", return_value=None),
+        ):
+            self.assertEqual(bcv.obtener_tasa_bcv(), (None, None, "sin datos"))
 
 
 if __name__ == "__main__":
